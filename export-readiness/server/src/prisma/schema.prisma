@@ -1,0 +1,145 @@
+// This is the database schema
+// Run: npx prisma migrate dev --name init
+// Then: node src/prisma/seed.js
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Users & Auth ──────────────────────────────────────────────────
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String
+  role      Role     @default(EXPERT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  assessments Assessment[]
+}
+
+enum Role {
+  ADMIN
+  EXPERT
+  VIEWER
+}
+
+// ── Companies (SMEs) ──────────────────────────────────────────────
+model Company {
+  id           String   @id @default(cuid())
+  name         String
+  sector       String
+  governorate  String
+  phone        String?
+  email        String?
+  website      String?
+  contactName  String
+  contactTitle String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  assessments Assessment[]
+}
+
+// ── Assessment Configuration (mirrors the Excel) ─────────────────
+model Pillar {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  weight      Float     @default(1.0)
+  order       Int
+  createdAt   DateTime  @default(now())
+
+  sections    Section[]
+}
+
+model Section {
+  id        String   @id @default(cuid())
+  pillarId  String
+  name      String
+  weight    Float    @default(1.0)
+  order     Int
+
+  pillar    Pillar     @relation(fields: [pillarId], references: [id])
+  questions Question[]
+}
+
+model Question {
+  id           String   @id @default(cuid())
+  sectionId    String
+  number       String   // e.g. "1.1", "2.3"
+  questionText String
+  helpText     String?  // The scoring criteria from the Excel
+  weight       Float    @default(1.0)
+  order        Int
+  isRequired   Boolean  @default(true)
+  sector       String?  // null = applies to all, or specific sector name
+
+  section      Section    @relation(fields: [sectionId], references: [id])
+  responses    Response[]
+}
+
+// ── Assessments (actual data per SME) ────────────────────────────
+model Assessment {
+  id          String           @id @default(cuid())
+  companyId   String
+  userId      String
+  status      AssessmentStatus @default(IN_PROGRESS)
+  submittedAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  company     Company    @relation(fields: [companyId], references: [id])
+  user        User       @relation(fields: [userId], references: [id])
+  responses   Response[]
+  scores      Score[]
+}
+
+enum AssessmentStatus {
+  IN_PROGRESS
+  SUBMITTED
+  SCORED
+}
+
+model Response {
+  id           String     @id @default(cuid())
+  assessmentId String
+  questionId   String
+  score        Int        // 1–5
+  notes        String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  assessment   Assessment @relation(fields: [assessmentId], references: [id])
+  question     Question   @relation(fields: [questionId], references: [id])
+
+  @@unique([assessmentId, questionId])
+}
+
+// ── Scores (calculated after submission) ─────────────────────────
+model Score {
+  id           String     @id @default(cuid())
+  assessmentId String
+  scope        String     // "overall" | pillar name
+  score        Float      // 0–100
+  createdAt    DateTime   @default(now())
+
+  assessment   Assessment @relation(fields: [assessmentId], references: [id])
+
+  @@unique([assessmentId, scope])
+}
+
+// ── Recommendation Rules ──────────────────────────────────────────
+model RecommendationRule {
+  id               String @id @default(cuid())
+  triggerScope     String // pillar name or "overall"
+  triggerCondition String // "lt:40" | "lt:70" etc.
+  recommendation   String
+  priority         Int    @default(1)
+}
