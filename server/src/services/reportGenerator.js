@@ -10,12 +10,11 @@ const puppeteer = require('puppeteer')
  * @returns {string} SVG markup
  */
 function buildRadarChart(pillars) {
-  const SIZE    = 280        // SVG canvas size
+  const SIZE    = 340        // SVG canvas size — increased for label room
   const CX      = SIZE / 2   // center X
   const CY      = SIZE / 2   // center Y
-  const RADIUS  = 100        // outer ring radius
+  const RADIUS  = 108        // outer ring radius
   const LEVELS  = 4          // concentric grid rings
-  const COLORS  = ['#3d55f5','#0ea5e9','#16a34a','#d97706','#8b5cf6']
 
   const count = pillars.length
   if (count === 0) return ''
@@ -33,6 +32,22 @@ function buildRadarChart(pillars) {
     }
   }
 
+  // Wrap a pillar name into short display lines (max 2 lines)
+  function getLines(name) {
+    const cleaned = name
+      .replace('Digital Transformation & E-Commerce Readiness', 'Digital')
+      .replace('Management & Organizational Performance', 'Management')
+      .replace(' Performance', '')
+    // If still > 12 chars, split on ' & ' or ' '
+    if (cleaned.length <= 12) return [cleaned]
+    const mid = Math.ceil(cleaned.length / 2)
+    const spaceIdx = cleaned.indexOf(' ', mid - 4)
+    if (spaceIdx > 0 && spaceIdx < cleaned.length - 2) {
+      return [cleaned.slice(0, spaceIdx), cleaned.slice(spaceIdx + 1)]
+    }
+    return [cleaned]
+  }
+
   // ── Grid rings ────────────────────────────────────────────────
   let gridLines = ''
   for (let level = 1; level <= LEVELS; level++) {
@@ -48,14 +63,14 @@ function buildRadarChart(pillars) {
   let axisLines = ''
   for (let i = 0; i < count; i++) {
     const outer = polar(angleFor(i), RADIUS)
-    axisLines += `<line x1="${CX}" y1="${CY}" x2="${outer.x}" y2="${outer.y}" stroke="#e2e8f0" stroke-width="1"/>\n`
+    axisLines += `<line x1="${CX}" y1="${CY}" x2="${outer.x.toFixed(1)}" y2="${outer.y.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>\n`
   }
 
   // ── Score polygon ─────────────────────────────────────────────
   const scorePoints = pillars.map((p, i) => {
     const r   = (Math.min(p.score, 100) / 100) * RADIUS
     const pos = polar(angleFor(i), r)
-    return `${pos.x},${pos.y}`
+    return `${pos.x.toFixed(1)},${pos.y.toFixed(1)}`
   }).join(' ')
 
   const scorePolygon = `
@@ -70,50 +85,63 @@ function buildRadarChart(pillars) {
   pillars.forEach((p, i) => {
     const r   = (Math.min(p.score, 100) / 100) * RADIUS
     const pos = polar(angleFor(i), r)
-    dots += `<circle cx="${pos.x}" cy="${pos.y}" r="4" fill="#3d55f5" stroke="white" stroke-width="1.5"/>\n`
+    dots += `<circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="4.5" fill="#3d55f5" stroke="white" stroke-width="2"/>\n`
   })
 
   // ── Labels ────────────────────────────────────────────────────
   let labels = ''
   pillars.forEach((p, i) => {
-    const angle     = angleFor(i)
-    const labelR    = RADIUS + 22
-    const pos       = polar(angle, labelR)
-    const shortName = p.name
-      .replace(' Performance', '')
-      .replace(' & Organizational', ' & Org')
-      .replace('Digital Transformation & E-Commerce Readiness', 'Digital')
+    const angle  = angleFor(i)
+    const cosA   = Math.cos(angle)
+    const sinA   = Math.sin(angle)
 
-    // Score label near the dot
-    const scoreR   = (Math.min(p.score, 100) / 100) * RADIUS
-    const scorePos = polar(angle, scoreR + 12)
+    // Push label further out based on angle so it never clips
+    const labelR = RADIUS + 28
+    const pos    = polar(angle, labelR)
 
-    // Text anchor based on position
+    const lines  = getLines(p.name)
+
+    // Text anchor: left side = end, right side = start, top/bottom = middle
     let anchor = 'middle'
-    const cosA = Math.cos(angle)
-    if (cosA > 0.3)  anchor = 'start'
-    if (cosA < -0.3) anchor = 'end'
+    if (cosA > 0.25)  anchor = 'start'
+    if (cosA < -0.25) anchor = 'end'
+
+    // Nudge vertically: top labels go up a bit, bottom go down
+    let baseY = pos.y
+    if (sinA < -0.5) baseY -= (lines.length - 1) * 11  // top pillar: stack lines upward
+    if (sinA >  0.5) baseY += 2                         // bottom: slight nudge down
+
+    // Render each line
+    const lineEls = lines.map((ln, li) =>
+      `<text x="${pos.x.toFixed(1)}" y="${(baseY + li * 11).toFixed(1)}"
+        text-anchor="${anchor}"
+        font-size="10" font-family="'Segoe UI', Arial, sans-serif"
+        font-weight="600" fill="#334155">${ln}</text>`
+    ).join('\n')
+
+    // Score % badge — positioned near dot, offset away from center
+    const scoreR   = (Math.min(p.score, 100) / 100) * RADIUS
+    // Offset badge so it doesn't sit on the polygon edge
+    const badgeOffset = scoreR < 20 ? 18 : 14
+    const badgePos = polar(angle, scoreR + badgeOffset)
 
     labels += `
-      <text x="${pos.x}" y="${pos.y + 4}"
-        text-anchor="${anchor}"
-        font-size="9.5" font-family="'Segoe UI', Arial, sans-serif"
-        font-weight="600" fill="#475569">${shortName}</text>
-      <text x="${scorePos.x}" y="${scorePos.y + 3}"
+      ${lineEls}
+      <text x="${badgePos.x.toFixed(1)}" y="${(badgePos.y + 3.5).toFixed(1)}"
         text-anchor="middle"
-        font-size="8" font-family="'Segoe UI', Arial, sans-serif"
+        font-size="8.5" font-family="'Segoe UI', Arial, sans-serif"
         font-weight="700" fill="#3d55f5">${Math.round(p.score)}%</text>
     `
   })
 
-  // ── Grid level labels (25, 50, 75, 100) ──────────────────────
+  // ── Grid level labels (25, 50, 75, 100) — placed along the top axis ──
   let levelLabels = ''
   for (let level = 1; level <= LEVELS; level++) {
     const r     = (RADIUS / LEVELS) * level
     const value = (100 / LEVELS) * level
     levelLabels += `
-      <text x="${CX + 4}" y="${CY - r + 3}"
-        font-size="7" fill="#94a3b8"
+      <text x="${(CX + 4).toFixed(1)}" y="${(CY - r + 3).toFixed(1)}"
+        font-size="7.5" fill="#94a3b8"
         font-family="'Segoe UI', Arial, sans-serif">${value}%</text>
     `
   }
@@ -159,18 +187,21 @@ function buildReportHTML(data) {
     const color = pct >= 70 ? '#16a34a' : pct >= 40 ? '#d97706' : '#dc2626'
     return `
       <tr>
-        <td style="padding:9px 0; font-weight:600; color:#1e293b; font-size:12px;">
+        <td style="padding:10px 0 10px 0; font-weight:600; color:#1e293b; font-size:12px;
+          line-height:1.35; vertical-align:middle; padding-right:10px;">
           ${p.name}
         </td>
-        <td style="padding:9px 0; width:180px;">
-          <div style="background:#f1f5f9; border-radius:4px; height:8px; overflow:hidden;">
+        <td style="padding:10px 0; width:140px; vertical-align:middle;">
+          <div style="background:#f1f5f9; border-radius:4px; height:9px; overflow:hidden;">
             <div style="background:${color}; width:${pct}%; height:100%; border-radius:4px;"></div>
           </div>
         </td>
-        <td style="padding:9px 0; text-align:right; font-weight:700; color:${color}; font-size:13px; width:50px;">
+        <td style="padding:10px 0; text-align:right; font-weight:800; color:${color};
+          font-size:14px; width:46px; vertical-align:middle;">
           ${pct}%
         </td>
-        <td style="padding:9px 0; text-align:right; font-size:11px; color:#94a3b8; width:80px;">
+        <td style="padding:10px 0; text-align:right; font-size:10.5px; color:#94a3b8;
+          width:82px; vertical-align:middle; white-space:nowrap;">
           ${p.questionsAnswered} answered
         </td>
       </tr>
@@ -179,18 +210,19 @@ function buildReportHTML(data) {
 
   // Strength items
   const strengthItems = (strengths || []).map((s, i) => `
-    <div style="display:flex; gap:10px; padding:10px 12px; background:#f0fdf4;
-      border-radius:8px; margin-bottom:8px; align-items:flex-start;">
+    <div style="display:flex; gap:10px; padding:12px 14px; background:#f0fdf4;
+      border-radius:8px; margin-bottom:9px; align-items:flex-start;
+      border:1px solid #bbf7d0;">
       <div style="background:#16a34a; color:white; border-radius:50%;
-        width:22px; height:22px; display:flex; align-items:center;
-        justify-content:center; font-size:11px; font-weight:700; flex-shrink:0;">
+        width:24px; height:24px; display:flex; align-items:center;
+        justify-content:center; font-size:11px; font-weight:700; flex-shrink:0; margin-top:1px;">
         ${i + 1}
       </div>
-      <div>
-        <p style="margin:0; font-size:12px; font-weight:600; color:#1e293b;">
-          ${s.questionShort}
+      <div style="flex:1; min-width:0;">
+        <p style="margin:0; font-size:11.5px; font-weight:600; color:#1e293b; line-height:1.45;">
+          ${s.questionText || s.questionShort}
         </p>
-        <p style="margin:0; font-size:11px; color:#64748b; margin-top:2px;">
+        <p style="margin:4px 0 0; font-size:10.5px; color:#64748b;">
           ${s.pillarName} · Score: ${s.score}/5
         </p>
       </div>
@@ -199,41 +231,50 @@ function buildReportHTML(data) {
 
   // Gap items
   const gapItems = (gaps || []).map((g, i) => `
-    <div style="display:flex; gap:10px; padding:10px 12px; background:#fef2f2;
-      border-radius:8px; margin-bottom:8px; align-items:flex-start;">
+    <div style="display:flex; gap:10px; padding:12px 14px; background:#fef2f2;
+      border-radius:8px; margin-bottom:9px; align-items:flex-start;
+      border:1px solid #fecaca;">
       <div style="background:#dc2626; color:white; border-radius:50%;
-        width:22px; height:22px; display:flex; align-items:center;
-        justify-content:center; font-size:11px; font-weight:700; flex-shrink:0;">
+        width:24px; height:24px; display:flex; align-items:center;
+        justify-content:center; font-size:11px; font-weight:700; flex-shrink:0; margin-top:1px;">
         ${i + 1}
       </div>
-      <div>
-        <p style="margin:0; font-size:12px; font-weight:600; color:#1e293b;">
-          ${g.questionShort}
+      <div style="flex:1; min-width:0;">
+        <p style="margin:0; font-size:11.5px; font-weight:600; color:#1e293b; line-height:1.45;">
+          ${g.questionText || g.questionShort}
         </p>
-        <p style="margin:0; font-size:11px; color:#64748b; margin-top:2px;">
+        <p style="margin:4px 0 0; font-size:10.5px; color:#64748b;">
           ${g.pillarName} · Score: ${g.score}/5
         </p>
         ${g.recommendation ? `
-          <p style="margin:4px 0 0; font-size:11px; color:#3d55f5; font-weight:500;">
+          <p style="margin:5px 0 0; font-size:11px; color:#3d55f5; font-weight:500; line-height:1.4;">
             → ${g.recommendation}
           </p>` : ''}
       </div>
     </div>
   `).join('')
 
-  // Recommendation items
-  const recItems = (recommendations || []).map((r, i) => `
-    <div style="padding:10px 14px; border-left:3px solid #3d55f5;
-      background:#f0f4ff; border-radius:0 8px 8px 0; margin-bottom:8px;">
+  // Recommendation items — deduplicate by pillar+text to prevent repeats
+  const seenRecs = new Set()
+  const uniqueRecs = (recommendations || []).filter(r => {
+    const key = `${r.pillar}||${r.recommendation}`
+    if (seenRecs.has(key)) return false
+    seenRecs.add(key)
+    return true
+  })
+
+  const recItems = uniqueRecs.map((r, i) => `
+    <div style="padding:11px 16px; border-left:3px solid #3d55f5;
+      background:#f0f4ff; border-radius:0 8px 8px 0; margin-bottom:10px;">
       <p style="margin:0; font-size:10px; font-weight:700; color:#3d55f5;
-        text-transform:uppercase; letter-spacing:0.5px;">${r.pillar}</p>
-      <p style="margin:4px 0 0; font-size:12px; color:#1e293b;">${r.recommendation}</p>
+        text-transform:uppercase; letter-spacing:0.6px;">${r.pillar}</p>
+      <p style="margin:5px 0 0; font-size:12.5px; color:#1e293b; line-height:1.6;">${r.recommendation}</p>
     </div>
   `).join('')
 
   // AI recommendations section
   const aiSection = aiRecommendations ? `
-    <div style="margin-bottom:28px; page-break-before:auto;">
+    <div style="margin-bottom:28px; margin-top:4px;">
       <h2 style="font-size:15px; font-weight:700; color:#7c3aed; margin-bottom:6px;">
         ✦ AI-Powered Recommendations
       </h2>
@@ -241,18 +282,37 @@ function buildReportHTML(data) {
         Generated by AI based on reference sources provided by the expert.
       </p>
       <div style="background:#faf5ff; border:1px solid #e9d5ff;
-        border-radius:10px; padding:16px;">
+        border-radius:10px; padding:18px 20px;">
         ${aiRecommendations
           .split('\n')
           .map(line => {
-            if (!line.trim()) return '<br/>'
-            const cleaned = line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            if (line.startsWith('**') || (line.trim().startsWith('**') && line.includes('**'))) {
-              return `<p style="font-weight:700; color:#1e293b; font-size:12px;
-                margin:12px 0 4px 0;">${cleaned}</p>`
+            const trimmed = line.trim()
+            if (!trimmed) return '<div style="height:6px;"></div>'
+
+            // Replace **text** with <strong>
+            const withBold = trimmed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+
+            // Detect heading lines: starts with "Recommendation" or "Summary" or all-caps word
+            const isHeading = /^(Recommendation\s+\d|Summary|---)/i.test(trimmed)
+              || (/^[A-Z][^a-z]{0,30}$/.test(trimmed) && trimmed.length < 50)
+
+            // Detect "Source:" lines
+            const isSource = /^Source:/i.test(trimmed)
+
+            // Horizontal rule
+            if (trimmed === '---') {
+              return '<hr style="border:none; border-top:1px solid #e9d5ff; margin:10px 0;"/>'
+            }
+            if (isHeading) {
+              return `<p style="font-weight:700; color:#5b21b6; font-size:12.5px;
+                margin:14px 0 5px 0;">${withBold}</p>`
+            }
+            if (isSource) {
+              return `<p style="font-size:10.5px; color:#7c3aed; margin:4px 0 2px;
+                font-style:italic;">${withBold}</p>`
             }
             return `<p style="font-size:12px; color:#1e293b; line-height:1.7;
-              margin:3px 0;">${cleaned}</p>`
+              margin:4px 0;">${withBold}</p>`
           })
           .join('')
         }
@@ -332,13 +392,13 @@ function buildReportHTML(data) {
 
   <!-- ── Radar Chart + Pillar Scores side by side ── -->
   <div class="section">
-    <div style="display:grid; grid-template-columns:300px 1fr; gap:24px; align-items:start;">
+    <div style="display:grid; grid-template-columns:356px 1fr; gap:24px; align-items:start;">
 
       <!-- Radar Chart -->
       <div>
         <h2>Performance Radar</h2>
         <div style="display:flex; justify-content:center; align-items:center;
-          background:#f8fafc; border-radius:12px; padding:10px; border:1px solid #e2e8f0;">
+          background:#f8fafc; border-radius:12px; padding:6px; border:1px solid #e2e8f0;">
           ${radarSVG}
         </div>
       </div>
@@ -374,8 +434,8 @@ function buildReportHTML(data) {
   ${aiSection}
 
   <!-- ── Footer ── -->
-  <div style="border-top:1px solid #e2e8f0; padding-top:14px; margin-top:8px;
-    display:flex; justify-content:space-between; color:#94a3b8; font-size:11px;">
+  <div style="border-top:2px solid #e2e8f0; padding-top:14px; margin-top:12px;
+    display:flex; justify-content:space-between; color:#94a3b8; font-size:10.5px;">
     <span>Export Readiness Assessment Tool · Jordan Exports</span>
     <span>Generated ${date}</span>
   </div>
